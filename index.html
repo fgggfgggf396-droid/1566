@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>شيعة – بساطة</title>
+  <style>
+    body {
+      background: #0a0f1e;
+      color: white;
+      font-family: system-ui;
+      margin: 0;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .container {
+      max-width: 600px;
+      width: 100%;
+    }
+    .card {
+      background: rgba(255,255,255,0.05);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 24px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    h2 { color: #4ade80; margin-top: 0; }
+    input, textarea, button {
+      width: 100%;
+      padding: 12px;
+      margin: 8px 0;
+      border-radius: 60px;
+      border: none;
+      font-size: 16px;
+      box-sizing: border-box;
+    }
+    input, textarea {
+      background: rgba(255,255,255,0.1);
+      color: white;
+    }
+    button {
+      background: #4ade80;
+      color: black;
+      font-weight: bold;
+    }
+    .chat-messages, .news-feed {
+      background: rgba(0,0,0,0.2);
+      border-radius: 20px;
+      padding: 12px;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    .message, .news-item {
+      padding: 8px;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+    canvas {
+      background: white;
+      border-radius: 16px;
+      width: 100%;
+      height: auto;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card" style="text-align: center;">
+      <h1 style="color:#4ade80;">⚔️ شيعة</h1>
+      <p style="color: #94a3b8;">محادثة + رسم + أخبار – بسيط، سريع، شغال</p>
+    </div>
+
+    <!-- اسم المستخدم -->
+    <div class="card">
+      <input type="text" id="userName" placeholder="اسمك" value="علي">
+      <input type="text" id="userEmoji" placeholder="إيموجي (مثل 😇)" value="😇">
+    </div>
+
+    <!-- ===== المحادثة ===== -->
+    <div class="card">
+      <h2>💬 المحادثة</h2>
+      <div id="chatMessages" class="chat-messages"></div>
+      <input type="text" id="chatInput" placeholder="اكتب رسالة...">
+      <button onclick="sendMessage()">إرسال</button>
+    </div>
+
+    <!-- ===== الرسم الجماعي ===== -->
+    <div class="card">
+      <h2>🎨 الرسم الجماعي</h2>
+      <canvas id="drawCanvas" width="500" height="300"></canvas>
+      <div style="display: flex; gap: 8px; margin-top: 8px;">
+        <input type="color" id="drawColor" value="#ff0000" style="flex:0 0 60px;">
+        <button onclick="clearCanvas()" style="background:#ef4444;">🧽 مسح</button>
+      </div>
+    </div>
+
+    <!-- ===== الأخبار ===== -->
+    <div class="card">
+      <h2>📰 الأخبار</h2>
+      <textarea id="newsContent" rows="2" placeholder="اكتب خبراً..."></textarea>
+      <input type="text" id="newsImage" placeholder="رابط الصورة (اختياري)">
+      <button onclick="postNews()">📢 نشر</button>
+      <div id="newsFeed" class="news-feed" style="margin-top: 16px;"></div>
+    </div>
+  </div>
+
+  <script>
+    // -----------------------------------------------------
+    // 🟢 بيانات Firebase – مشروعك shia-3eaef
+    // -----------------------------------------------------
+    const FIREBASE_URL = 'https://shia-3eaef-default-rtdb.firebaseio.com/';
+
+    // -----------------------------------------------------
+    // 1. المحادثة
+    // -----------------------------------------------------
+    async function loadMessages() {
+      const res = await fetch(`${FIREBASE_URL}/chat.json?orderBy="$key"&limitToLast=20`);
+      const data = await res.json();
+      const div = document.getElementById('chatMessages');
+      div.innerHTML = '';
+      if (data) {
+        Object.values(data).reverse().forEach(msg => {
+          div.innerHTML += `<div class="message">
+            <span style="font-size:1.5rem;">${msg.emoji || '💬'}</span>
+            <strong style="color:#4ade80;">${msg.name || '?'}:</strong> ${msg.text}
+          </div>`;
+        });
+        div.scrollTop = div.scrollHeight;
+      }
+    }
+    loadMessages();
+    setInterval(loadMessages, 2000);
+
+    window.sendMessage = async function() {
+      const name = document.getElementById('userName').value.trim() || 'علي';
+      const emoji = document.getElementById('userEmoji').value.trim() || '😇';
+      const text = document.getElementById('chatInput').value.trim();
+      if (!text) return;
+      await fetch(`${FIREBASE_URL}/chat.json`, {
+        method: 'POST',
+        body: JSON.stringify({ name, emoji, text, timestamp: Date.now() })
+      });
+      document.getElementById('chatInput').value = '';
+    };
+
+    // -----------------------------------------------------
+    // 2. الرسم الجماعي (P2P عبر Firebase)
+    // -----------------------------------------------------
+    const canvas = document.getElementById('drawCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+
+    let drawing = false;
+    let lastX = 0, lastY = 0;
+
+    async function loadDrawings() {
+      const res = await fetch(`${FIREBASE_URL}/drawings.json`);
+      const data = await res.json();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (data) {
+        Object.values(data).forEach(d => {
+          if (d.clear) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          } else {
+            ctx.strokeStyle = d.color;
+            ctx.beginPath();
+            ctx.moveTo(d.lx, d.ly);
+            ctx.lineTo(d.x, d.y);
+            ctx.stroke();
+          }
+        });
+      }
+    }
+    loadDrawings();
+    setInterval(loadDrawings, 1000);
+
+    canvas.addEventListener('pointerdown', e => {
+      drawing = true;
+      const rect = canvas.getBoundingClientRect();
+      lastX = (e.clientX - rect.left) * (canvas.width / rect.width);
+      lastY = (e.clientY - rect.top) * (canvas.height / rect.height);
+    });
+
+    canvas.addEventListener('pointermove', e => {
+      if (!drawing) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+      ctx.strokeStyle = document.getElementById('drawColor').value;
+      ctx.beginPath();
+      ctx.moveTo(lastX, lastY);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      fetch(`${FIREBASE_URL}/drawings.json`, {
+        method: 'POST',
+        body: JSON.stringify({ x, y, lx: lastX, ly: lastY, color: document.getElementById('drawColor').value })
+      });
+
+      lastX = x; lastY = y;
+    });
+
+    canvas.addEventListener('pointerup', () => drawing = false);
+    canvas.addEventListener('pointerleave', () => drawing = false);
+
+    window.clearCanvas = async function() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await fetch(`${FIREBASE_URL}/drawings.json`, {
+        method: 'POST',
+        body: JSON.stringify({ clear: true })
+      });
+    };
+
+    // -----------------------------------------------------
+    // 3. الأخبار
+    // -----------------------------------------------------
+    window.postNews = async function() {
+      const name = document.getElementById('userName').value.trim() || 'علي';
+      const emoji = document.getElementById('userEmoji').value.trim() || '😇';
+      const content = document.getElementById('newsContent').value.trim();
+      const imageUrl = document.getElementById('newsImage').value.trim();
+      if (!content) return;
+      await fetch(`${FIREBASE_URL}/news.json`, {
+        method: 'POST',
+        body: JSON.stringify({ author: name, emoji, content, imageUrl: imageUrl || null, timestamp: Date.now() })
+      });
+      document.getElementById('newsContent').value = '';
+      document.getElementById('newsImage').value = '';
+      loadNews();
+    };
+
+    async function loadNews() {
+      const res = await fetch(`${FIREBASE_URL}/news.json?orderBy="$key"&limitToLast=20`);
+      const data = await res.json();
+      const feed = document.getElementById('newsFeed');
+      if (!data) { feed.innerHTML = 'لا أخبار بعد...'; return; }
+      let html = '';
+      Object.keys(data).reverse().forEach(key => {
+        const n = data[key];
+        html += `<div class="news-item">
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span style="font-size:1.5rem;">${n.emoji||'📰'}</span>
+            <span style="color:#4ade80;">${n.author||'?'}</span>
+            <span style="font-size:10px; color:#94a3b8;">${new Date(n.timestamp).toLocaleString('ar-EG')}</span>
+          </div>
+          <p>${n.content}</p>
+          ${n.imageUrl ? `<img src="${n.imageUrl}" style="max-width:100%; border-radius:8px;" onerror="this.style.display='none'">` : ''}
+        </div>`;
+      });
+      feed.innerHTML = html;
+    }
+    loadNews();
+    setInterval(loadNews, 5000);
+  </script>
+</body>
+</html>
